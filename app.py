@@ -481,7 +481,7 @@ class SecureTheBoxApp(ctk.CTk):
         # Base de la flag
         flag_base = f"STB-{machine_name}-{timestamp}"
         # Firma HMAC-SHA256 usando una clave secreta
-        secret_key = b"secure_the_box_secret_key"
+        secret_key = b"c603f4cf6c4f5598a9c3593044e5aa513604d040237814fcf79d65214f6f7eca"
         signature = hmac.new(secret_key, flag_base.encode('utf-8'), hashlib.sha256).hexdigest()[:16]
         return f"{flag_base}-{signature}"
 
@@ -494,8 +494,7 @@ class SecureTheBoxApp(ctk.CTk):
         }
         self.log(payload)
         try:
-            headers = {"X-API-KEY": "<TU_API_KEY>"}
-            response = requests.post(api_url, json=payload, headers=headers, timeout=10)
+            response = requests.post(api_url, json=payload, timeout=10)
             if response.status_code == 201:
                 self.log("FLAG registrada correctamente en la plataforma.")
             else:
