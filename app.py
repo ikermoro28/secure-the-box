@@ -6,6 +6,10 @@ import threading
 import sqlite3
 import json
 import time
+import uuid
+import hmac
+import hashlib
+import requests
 
 # Apariencia global
 ctk.set_appearance_mode("dark")
@@ -401,17 +405,21 @@ class SecureTheBoxApp(ctk.CTk):
             self.log("")
 
             if res.returncode == 0:
-                if elapsed_seconds <= 240:
-                    puntos_ganados = self.puntuacion_base_actual
-                elif elapsed_seconds <= 600:
-                    puntos_ganados = int(self.puntuacion_base_actual * 0.75)
-                else:
-                    puntos_ganados = int(self.puntuacion_base_actual * 0.50)
-
                 self.log("¡ENHORABUENA! El sistema ha sido asegurado correctamente")
                 self.log("✅ RESULTADO: SISTEMA SEGURO")
                 self.log(f"Tiempo empleado: {tiempo_texto}")
-                self.log(f"Puntuación obtenida: {puntos_ganados} / {self.puntuacion_base_actual} pts")
+                
+                # Obtener nombre de la máquina y generar FLAG
+                r_id = self.reto_seleccionado_id.get()
+                reto = self.datos_retos.get(r_id)
+                machine_name = reto[1].lower().replace(" ", "_") if reto else "unknown-machine"
+                
+                flag = self.generate_flag(machine_name)
+                self.log(f"🚩 FLAG OBTENIDA: {flag}")
+                
+                # Intentar registrar la flag en la API
+                self.registrar_flag(flag, machine_name)
+
                 self.log("")
                 self.log("Cerrando la máquina en 3 segundos...")
 
@@ -467,6 +475,33 @@ class SecureTheBoxApp(ctk.CTk):
 
         # Eliminado self.update() para prevenir bloqueos en la interfaz gráfica
         self.textbox_log.see("end") 
+
+    def generate_flag(self, machine_name):
+        timestamp = int(time.time())
+        # Base de la flag
+        flag_base = f"STB-{machine_name}-{timestamp}"
+        # Firma HMAC-SHA256 usando una clave secreta
+        secret_key = b"secure_the_box_secret_key"
+        signature = hmac.new(secret_key, flag_base.encode('utf-8'), hashlib.sha256).hexdigest()[:16]
+        return f"{flag_base}-{signature}"
+
+    def registrar_flag(self, flag, machine_name):
+        # Ajusta la URL de la API según sea necesario
+        api_url = "https://securethebox.cat/api/v1/flags/registrar/"
+        payload = {
+            "flag": flag,
+            "maquina": machine_name
+        }
+        self.log(payload)
+        try:
+            headers = {"X-API-KEY": "<TU_API_KEY>"}
+            response = requests.post(api_url, json=payload, headers=headers, timeout=10)
+            if response.status_code == 201:
+                self.log("FLAG registrada correctamente en la plataforma.")
+            else:
+                self.log(f"Aviso: La API respondió con código {response.status_code} al registrar la FLAG.")
+        except Exception as e:
+            self.log("Aviso: No se pudo conectar con la API para registrar la FLAG automáticamente.")
 
     def on_closing(self):
         if self.container_running:

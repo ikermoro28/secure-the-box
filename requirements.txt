@@ -21,3 +21,4 @@ customtkinter>=5.2.0
 
 # Módulos estándar de Python (no requieren instalación)
 # os, subprocess, threading, sqlite3, json, time
+requests>=2.25.1
