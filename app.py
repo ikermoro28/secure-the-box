@@ -480,9 +480,10 @@ class SecureTheBoxApp(ctk.CTk):
         timestamp = int(time.time())
         # Base de la flag
         flag_base = f"STB-{machine_name}-{timestamp}"
-        # Firma HMAC-SHA256 usando una clave secreta
+        # Firma HMAC-SHA256 — solo firmamos "maquina-timestamp" igual que verifica la web
         secret_key = b"c603f4cf6c4f5598a9c3593044e5aa513604d040237814fcf79d65214f6f7eca"
-        signature = hmac.new(secret_key, flag_base.encode('utf-8'), hashlib.sha256).hexdigest()[:16]
+        mensaje = f"{machine_name}-{timestamp}".encode()
+        signature = hmac.new(secret_key, mensaje, hashlib.sha256).hexdigest()[:16]
         return f"{flag_base}-{signature}"
 
     def registrar_flag(self, flag, machine_name):
