@@ -499,6 +499,7 @@ class SecureTheBoxApp(ctk.CTk):
                 self.log("FLAG registrada correctamente en la plataforma.")
             else:
                 self.log(f"Aviso: La API respondió con código {response.status_code} al registrar la FLAG.")
+                self.log(f"Respuesta API: {response.text}")
         except Exception as e:
             self.log("Aviso: No se pudo conectar con la API para registrar la FLAG automáticamente.")
 
