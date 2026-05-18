@@ -8,7 +8,7 @@ import time
 
 # --- Configuración del sistema de FLAGS ---
 # Ajusta estos valores según el entorno
-FLAG_SECRET  = "cambia-esto-por-un-secreto-largo-y-aleatorio"  # Mismo valor que FLAG_SECRET en .env del servidor
+FLAG_SECRET  = "c603f4cf6c4f5598a9c3593044e5aa513604d040237814fcf79d65214f6f7eca"  # Mismo valor que FLAG_SECRET en .env del servidor
 API_URL      = "https://securethebox.cat/api/v1/flags/registrar/"
 MACHINE_SLUG = "ssh_inseguro"  # Nombre exacto de la máquina en la BD de la web
 
