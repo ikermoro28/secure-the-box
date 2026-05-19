@@ -221,15 +221,21 @@ class SecureTheBoxApp(ctk.CTk):
             retos = cursor.fetchall()
             conexion.close()
 
-            # Ordenar por dificultad
-            def calcular_peso_dificultad(reto):
+            # Ordenar por dificultad y luego por puntos de menos a más
+            def obtener_clave_ordenacion(reto):
                 dif = str(reto[2]).lower()
-                if dif in ['1', 'fácil', 'facil']: return 1
-                elif dif in ['2', 'media', 'medio']: return 2
-                elif dif in ['3', 'difícil', 'dificil']: return 3
-                return 4
+                if dif in ['1', 'fácil', 'facil']:
+                    peso_dif = 1
+                elif dif in ['2', 'media', 'medio']:
+                    peso_dif = 2
+                elif dif in ['3', 'difícil', 'dificil']:
+                    peso_dif = 3
+                else:
+                    peso_dif = 4
+                puntos = reto[7] if reto[7] is not None else 0
+                return (peso_dif, puntos)
 
-            retos.sort(key=calcular_peso_dificultad)
+            retos.sort(key=obtener_clave_ordenacion)
 
             for index, reto in enumerate(retos):
                 r_id, nombre_s, dif, desc, sistema_operativo, r_script, r_check, puntos, r_docker = reto
@@ -557,12 +563,12 @@ class SecureTheBoxApp(ctk.CTk):
 
     def generate_flag(self, machine_name):
         timestamp = int(time.time())
-        # Base de la flag
-        flag_base = f"STB-{machine_name}-{timestamp}"
-        # Firma HMAC-SHA256 usando una clave secreta
-        secret_key = b"secure_the_box_secret_key"
-        signature = hmac.new(secret_key, flag_base.encode('utf-8'), hashlib.sha256).hexdigest()[:16]
-        return f"{flag_base}-{signature}"
+        # Clave secreta compartida con el servidor
+        secret_key = b"c603f4cf6c4f5598a9c3593044e5aa513604d040237814fcf79d65214f6f7eca"
+        # Mensaje a firmar: maquina_slug-timestamp
+        msg = f"{machine_name}-{timestamp}".encode('utf-8')
+        signature = hmac.new(secret_key, msg, hashlib.sha256).hexdigest()
+        return f"STB-{machine_name}-{timestamp}-{signature}"
 
     def registrar_flag(self, flag, machine_name):
         # Ajusta la URL de la API según sea necesario
@@ -574,8 +580,23 @@ class SecureTheBoxApp(ctk.CTk):
         try:
             headers = {"X-API-KEY": "<TU_API_KEY>"}
             response = requests.post(api_url, json=payload, headers=headers, timeout=10)
-            if response.status_code == 201:
+            
+            # Verificar si la respuesta fue exitosa (200 OK, 201 Created o JSON status == success)
+            is_success = False
+            if response.status_code in (200, 201):
+                is_success = True
+            else:
+                try:
+                    res_json = response.json()
+                    if res_json.get("status") == "success":
+                        is_success = True
+                except Exception:
+                    pass
+                    
+            if is_success:
                 self.log("FLAG registrada correctamente en la plataforma.")
+            else:
+                self.log(f"Aviso: El servidor respondió con código {response.status_code}: {response.text}")
         except Exception as e:
             self.log("Aviso: No se pudo conectar con la API para registrar la FLAG automáticamente.")
 
