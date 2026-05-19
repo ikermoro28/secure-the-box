@@ -51,6 +51,88 @@ class CustomConfirmDialog(ctk.CTkToplevel):
         self.callback()
         self.destroy()
 
+class FlagPopupDialog(ctk.CTkToplevel):
+    def __init__(self, parent, flag, callback):
+        super().__init__(parent)
+        self.title("🚩 ¡Reto Completado!")
+        self.geometry("550x320")
+        self.callback = callback
+        self.transient(parent)
+        self.grab_set()
+        
+        # Centrar la ventana respecto al padre
+        self.update_idletasks()
+        x = parent.winfo_x() + (parent.winfo_width() // 2) - (self.winfo_width() // 2)
+        y = parent.winfo_y() + (parent.winfo_height() // 2) - (self.winfo_height() // 2)
+        self.geometry(f"+{x}+{y}")
+
+        self.protocol("WM_DELETE_WINDOW", self.on_close)
+
+        # Contenedor principal
+        main_frame = ctk.CTkFrame(self, fg_color="transparent")
+        main_frame.pack(fill="both", expand=True, padx=25, pady=25)
+
+        # Título
+        self.title_label = ctk.CTkLabel(
+            main_frame, 
+            text="SISTEMA ASEGURADO CON ÉXITO", 
+            font=ctk.CTkFont(size=18, weight="bold"),
+            text_color="#28a745"
+        )
+        self.title_label.pack(pady=(0, 15))
+
+        # Mensaje descriptivo
+        self.desc_label = ctk.CTkLabel(
+            main_frame,
+            text="Has corregido las vulnerabilidades del sistema.\nAquí tienes tu FLAG:",
+            font=ctk.CTkFont(size=14),
+            justify="center"
+        )
+        self.desc_label.pack(pady=(0, 10))
+
+        # Entrada para copiar la FLAG
+        self.flag_entry = ctk.CTkEntry(
+            main_frame,
+            width=450,
+            height=40,
+            justify="center",
+            font=ctk.CTkFont(family="Consolas", size=14, weight="bold"),
+            text_color="#7FDE62",
+            fg_color="#111111",
+            border_color="#333333"
+        )
+        self.flag_entry.insert(0, flag)
+        self.flag_entry.configure(state="readonly")
+        self.flag_entry.pack(pady=10)
+
+        # Instrucción sobre la web
+        self.web_label = ctk.CTkLabel(
+            main_frame,
+            text="Copia la FLAG y valídala en tu dashbord de la página web.",
+            font=ctk.CTkFont(size=12, slant="italic"),
+            text_color="#aaa"
+        )
+        self.web_label.pack(pady=(0, 15))
+
+        # Botón Aceptar
+        self.btn_close = ctk.CTkButton(
+            main_frame,
+            text="Listo",
+            width=200,
+            height=35,
+            font=ctk.CTkFont(weight="bold"),
+            command=self.on_close
+        )
+        self.btn_close.pack()
+
+    def on_close(self):
+        if hasattr(self, '_closed') and self._closed:
+            return
+        self._closed = True
+        self.destroy()
+        if self.callback:
+            self.callback()
+
 class SecureTheBoxApp(ctk.CTk):
     def __init__(self):
         super().__init__(className="Secure The Box") 
@@ -305,7 +387,7 @@ class SecureTheBoxApp(ctk.CTk):
         self.log("")
         self.log("INICIANDO PROCESO DE DESPLIEGUE...")
         self.log("Construyendo y configurando el entorno...")
-        self.log("Esto puede tardar unos segundos...")
+        self.log("Esto puede tardar un poco...")
         
         try:
             subprocess.run(["docker", "build", "-q", "-f", ruta_dockerfile, "-t", "secure-the-box", "."], check=True, capture_output=True)
@@ -313,10 +395,10 @@ class SecureTheBoxApp(ctk.CTk):
             
             comando_docker = ["docker", "run", "-d", "-it", "--name", self.nombre_contenedor, "--hostname", "securethebox", "--dns", "8.8.8.8"]
 
-            if nombre_s == "Web Securing":
+            if nombre_s == "Web Securing" or nombre_s == "Web Securing 2":
                 subprocess.run(["fuser", "-k", "6067/tcp"], capture_output=True)
                 comando_docker.extend(["-p", "6067:80"])
-                
+              
             comando_docker.extend(["secure-the-box", "/bin/bash"])
             subprocess.run(comando_docker, check=True, capture_output=True)
             
@@ -350,7 +432,7 @@ class SecureTheBoxApp(ctk.CTk):
             self.log(f"Contraseña del usuario: stb2024")
             self.log("Usa el botón 'COMPROBAR SEGURIDAD' para probar la seguridad")
 
-            if nombre_s == "Web Securing":
+            if nombre_s == "Web Securing" or nombre_s == "Web Securing 2":
                 self.log("Página web desplegada en localhost:6067")
 
             self.start_time = time.time() 
@@ -420,11 +502,8 @@ class SecureTheBoxApp(ctk.CTk):
                 # Intentar registrar la flag en la API
                 self.registrar_flag(flag, machine_name)
 
-                self.log("")
-                self.log("Cerrando la máquina en 3 segundos...")
-
-                time.sleep(3)
-                self.stop_challenge()
+                # Mostrar popup con la FLAG
+                self.after(0, self.mostrar_popup_flag, flag)
 
             else:
                 self.log("El sistema aún tiene vulnerabilidades que necesitan ser corregidas")
@@ -480,10 +559,9 @@ class SecureTheBoxApp(ctk.CTk):
         timestamp = int(time.time())
         # Base de la flag
         flag_base = f"STB-{machine_name}-{timestamp}"
-        # Firma HMAC-SHA256 — solo firmamos "maquina-timestamp" igual que verifica la web
-        secret_key = b"c603f4cf6c4f5598a9c3593044e5aa513604d040237814fcf79d65214f6f7eca"
-        mensaje = f"{machine_name}-{timestamp}".encode()
-        signature = hmac.new(secret_key, mensaje, hashlib.sha256).hexdigest()
+        # Firma HMAC-SHA256 usando una clave secreta
+        secret_key = b"secure_the_box_secret_key"
+        signature = hmac.new(secret_key, flag_base.encode('utf-8'), hashlib.sha256).hexdigest()[:16]
         return f"{flag_base}-{signature}"
 
     def registrar_flag(self, flag, machine_name):
@@ -493,16 +571,16 @@ class SecureTheBoxApp(ctk.CTk):
             "flag": flag,
             "maquina": machine_name
         }
-        self.log(payload)
         try:
-            response = requests.post(api_url, json=payload, timeout=10)
+            headers = {"X-API-KEY": "<TU_API_KEY>"}
+            response = requests.post(api_url, json=payload, headers=headers, timeout=10)
             if response.status_code == 201:
                 self.log("FLAG registrada correctamente en la plataforma.")
-            else:
-                self.log(f"Aviso: La API respondió con código {response.status_code} al registrar la FLAG.")
-                self.log(f"Respuesta API: {response.text}")
         except Exception as e:
             self.log("Aviso: No se pudo conectar con la API para registrar la FLAG automáticamente.")
+
+    def mostrar_popup_flag(self, flag):
+        FlagPopupDialog(self, flag, self.start_stop_thread)
 
     def on_closing(self):
         if self.container_running:

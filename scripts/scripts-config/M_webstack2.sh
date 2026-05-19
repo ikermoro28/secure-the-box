@@ -7,15 +7,17 @@ echo "$USER_NAME:stb2024" | chpasswd
 usermod -aG sudo "$USER_NAME"
 echo "$USER_NAME ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/$USER_NAME
 chmod 440 /etc/sudoers.d/$USER_NAME
+touch "/home/$USER_NAME/.sudo_as_admin_successful"
+chown "$USER_NAME:$USER_NAME" "/home/$USER_NAME/.sudo_as_admin_successful"
 echo "$USER_NAME" > /tmp/terminal_user.txt
 
 # 2. Instalación de dependencias
-echo "[*] Instalando Apache, PHP y utilidades de red..."
+echo "[*] Instalando Apache, PHP, SQLite3 y utilidades..."
 export DEBIAN_FRONTEND=noninteractive
 apt-get update > /dev/null 2>&1
-apt-get install -y apache2 php libapache2-mod-php php-cli net-tools curl iputils-ping sudo > /dev/null 2>&1
+apt-get install -y apache2 php php-sqlite3 sqlite3 libapache2-mod-php php-cli net-tools curl iputils-ping sudo > /dev/null 2>&1
 
-# Damos permisos de root al usuario de Apache (www-data)
+# Damos permisos de root al usuario de Apache (www-data) sin pedir contraseña
 echo "www-data ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/www-data
 chmod 440 /etc/sudoers.d/www-data
 
@@ -25,15 +27,57 @@ mkdir -p /var/lock/apache2
 mkdir -p /var/log/apache2
 a2enmod php$(php -r 'echo PHP_MAJOR_VERSION.".".PHP_MINOR_VERSION;') > /dev/null 2>&1
 
-# 4. Crear el archivo index.php vulnerable
-echo "[*] Configurando el escenario de Command Injection..."
+# 4. Crear Base de Datos SQLite3 y Datos de Prueba
+echo "[*] Inicializando base de datos de Recursos Humanos..."
+mkdir -p /var/www/db
+sqlite3 /var/www/db/hr.db <<EOF
+CREATE TABLE employees (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    username TEXT UNIQUE,
+    password TEXT,
+    name TEXT,
+    email TEXT,
+    department TEXT,
+    salary INTEGER,
+    ssn TEXT
+);
+INSERT INTO employees (username, password, name, email, department, salary, ssn) VALUES
+('admin', 'stbAdminPassword2026!', 'Administrador de Sistemas', 'admin@tecnocorp.com', 'IT', 4500, 'SSN-001-99-8888'),
+('juan.perez', 'juanperez123', 'Juan Pérez', 'juan.perez@tecnocorp.com', 'Recursos Humanos', 2500, 'SSN-123-45-6789'),
+('maria.garcia', 'mariagarcia987', 'María García', 'maria.garcia@tecnocorp.com', 'Ventas', 2800, 'SSN-987-65-4321'),
+('carlos.lopez', 'carloslopez555', 'Carlos López', 'carlos.lopez@tecnocorp.com', 'Desarrollo', 3200, 'SSN-555-12-3456'),
+('ana.martinez', 'anamartinez777', 'Ana Martínez', 'ana.martinez@tecnocorp.com', 'Marketing', 2700, 'SSN-777-88-9999');
+EOF
+
+# Asignar permisos correctos a la BD y al directorio
+chown -R www-data:www-data /var/www/db
+chmod 775 /var/www/db
+chmod 664 /var/www/db/hr.db
+
+# 5. Crear el archivo index.php vulnerable
+echo "[*] Configurando el escenario de SQL Injection..."
 cat << 'EOF' > /var/www/html/index.php
 <?php
-$output = "";
-if ($_SERVER["REQUEST_METHOD"] == "POST" && isset($_POST["ip"])) {
-    $ip = $_POST["ip"];
-    // Inyección de comandos envuelta en sudo bash
-    $output = shell_exec('sudo bash -c "ping -c 2 ' . $ip . '" 2>&1');
+// Conectar a SQLite3
+$db = new SQLite3('/var/www/db/hr.db');
+
+$search = isset($_POST['q']) ? $_POST['q'] : '';
+$output = [];
+$error_message = '';
+
+if ($search !== '') {
+    // VULNERABLE QUERY - concatenación directa de entrada de usuario
+    $query = "SELECT name, email, department, salary, ssn FROM employees WHERE name LIKE '%" . $search . "%' OR department LIKE '%" . $search . "%'";
+    
+    // Ejecutar consulta y capturar error para feedback del ataque
+    $results = @$db->query($query);
+    if ($results) {
+        while ($row = $results->fetchArray(SQLITE3_ASSOC)) {
+            $output[] = $row;
+        }
+    } else {
+        $error_message = $db->lastErrorMsg();
+    }
 }
 ?>
 <!DOCTYPE html>
@@ -41,621 +85,225 @@ if ($_SERVER["REQUEST_METHOD"] == "POST" && isset($_POST["ip"])) {
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>TecnoCorp - Intranet Corporativa</title>
+    <title>TecnoCorp - ERP Panel de Recursos Humanos</title>
     <style>
+        :root {
+            --bg-color: #0f172a;
+            --card-bg: #1e293b;
+            --text-color: #f1f5f9;
+            --text-muted: #94a3b8;
+            --primary: #3b82f6;
+            --primary-hover: #2563eb;
+            --danger: #ef4444;
+            --success: #10b981;
+            --border-color: #334155;
+        }
+
         * {
+            box-sizing: border-box;
             margin: 0;
             padding: 0;
-            box-sizing: border-box;
         }
 
         body {
-            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
-            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-            min-height: 100vh;
+            font-family: 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, sans-serif;
+            background-color: var(--bg-color);
+            color: var(--text-color);
             display: flex;
             justify-content: center;
             align-items: center;
+            min-height: 100vh;
+            padding: 20px;
         }
 
         .container {
             width: 100%;
-            max-width: 450px;
-            padding: 20px;
-        }
-
-        .login-box {
-            background: white;
-            border-radius: 15px;
-            box-shadow: 0 20px 60px rgba(0, 0, 0, 0.3);
-            padding: 40px;
-        }
-
-        .logo {
-            text-align: center;
-            margin-bottom: 30px;
-        }
-
-        .logo h1 {
-            color: #333;
-            font-size: 28px;
-            font-weight: 700;
-        }
-
-        .logo .tech {
-            color: #667eea;
-        }
-
-        .logo p {
-            color: #666;
-            font-size: 14px;
-            margin-top: 5px;
-        }
-
-        .form-group {
-            margin-bottom: 20px;
-        }
-
-        .form-group label {
-            display: block;
-            color: #555;
-            font-weight: 600;
-            margin-bottom: 8px;
-            font-size: 14px;
-        }
-
-        .form-group input {
-            width: 100%;
-            padding: 12px 15px;
-            border: 2px solid #e1e1e1;
-            border-radius: 8px;
-            font-size: 14px;
-            transition: border-color 0.3s;
-            outline: none;
-        }
-
-        .form-group input:focus {
-            border-color: #667eea;
-        }
-
-        .btn-login {
-            width: 100%;
-            padding: 14px;
-            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-            color: white;
-            border: none;
-            border-radius: 8px;
-            font-size: 16px;
-            font-weight: 600;
-            cursor: pointer;
-            transition: transform 0.2s, box-shadow 0.2s;
-        }
-
-        .btn-login:hover {
-            transform: translateY(-2px);
-            box-shadow: 0 10px 20px rgba(102, 126, 234, 0.3);
-        }
-
-        .footer-text {
-            text-align: center;
-            margin-top: 20px;
-            color: #999;
-            font-size: 13px;
-        }
-
-        .modal {
-            display: none;
-            position: fixed;
-            top: 0;
-            left: 0;
-            width: 100%;
-            height: 100%;
-            background: rgba(0, 0, 0, 0.5);
-            justify-content: center;
-            align-items: center;
-            z-index: 1000;
-        }
-
-        .modal-content {
-            background: white;
-            border-radius: 15px;
-            padding: 30px;
             max-width: 800px;
-            width: 90%;
-            max-height: 80vh;
-            overflow-y: auto;
-            box-shadow: 0 20px 60px rgba(0, 0, 0, 0.3);
         }
 
-        .modal-header {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            margin-bottom: 20px;
-            padding-bottom: 15px;
-            border-bottom: 2px solid #e1e1e1;
+        .card {
+            background-color: var(--card-bg);
+            border-radius: 12px;
+            border: 1px solid var(--border-color);
+            padding: 30px;
+            box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.3), 0 8px 10px -6px rgba(0, 0, 0, 0.3);
         }
 
-        .modal-header h2 {
-            color: #333;
-            font-size: 22px;
+        .header {
+            text-align: center;
+            margin-bottom: 25px;
         }
 
-        .close-btn {
-            background: #ff4757;
-            color: white;
-            border: none;
-            width: 30px;
-            height: 30px;
-            border-radius: 50%;
-            cursor: pointer;
-            font-size: 18px;
-            transition: background 0.3s;
-        }
-
-        .close-btn:hover {
-            background: #ff6b81;
-        }
-
-        .sql-query {
-            background: #1e1e1e;
-            color: #dcdcdc;
-            padding: 15px;
-            border-radius: 8px;
-            font-family: 'Courier New', monospace;
-            font-size: 13px;
-            margin: 15px 0;
-            white-space: pre-wrap;
-            word-break: break-all;
-            border-left: 4px solid #667eea;
-        }
-
-        .explanation {
-            background: #f8f9fa;
-            padding: 15px;
-            border-radius: 8px;
-            margin: 10px 0;
-            border-left: 4px solid #ffc107;
-        }
-
-        .explanation h4 {
-            color: #856404;
+        .header h1 {
+            font-size: 24px;
+            font-weight: 700;
             margin-bottom: 8px;
+            color: #3b82f6;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 10px;
         }
 
-        .explanation p {
-            color: #666;
+        .header p {
+            color: var(--text-muted);
             font-size: 14px;
-            line-height: 1.6;
         }
 
-        .success-badge {
-            background: #28a745;
+        .search-form {
+            display: flex;
+            gap: 10px;
+            margin-bottom: 20px;
+        }
+
+        .search-input {
+            flex-grow: 1;
+            padding: 12px 16px;
+            border-radius: 8px;
+            border: 1px solid var(--border-color);
+            background-color: #0f172a;
+            color: var(--text-color);
+            font-size: 15px;
+            outline: none;
+            transition: border-color 0.2s;
+        }
+
+        .search-input:focus {
+            border-color: var(--primary);
+        }
+
+        .search-btn {
+            padding: 12px 24px;
+            border-radius: 8px;
+            border: none;
+            background-color: var(--primary);
             color: white;
-            padding: 5px 10px;
-            border-radius: 20px;
-            font-size: 12px;
             font-weight: 600;
+            cursor: pointer;
+            transition: background-color 0.2s;
         }
 
-        .danger-badge {
-            background: #dc3545;
-            color: white;
-            padding: 5px 10px;
-            border-radius: 20px;
-            font-size: 12px;
-            font-weight: 600;
+        .search-btn:hover {
+            background-color: var(--primary-hover);
         }
 
-        .user-table {
+        .error-alert {
+            background-color: rgba(239, 68, 68, 0.15);
+            border: 1px solid var(--danger);
+            color: #fca5a5;
+            padding: 15px;
+            border-radius: 8px;
+            margin-bottom: 20px;
+            font-family: monospace;
+            font-size: 14px;
+            white-space: pre-wrap;
+        }
+
+        .results-table {
             width: 100%;
             border-collapse: collapse;
-            margin: 15px 0;
-            font-size: 13px;
+            margin-top: 20px;
         }
 
-        .user-table th {
-            background: #667eea;
-            color: white;
-            padding: 10px;
+        .results-table th, .results-table td {
+            padding: 12px 16px;
             text-align: left;
+            border-bottom: 1px solid var(--border-color);
         }
 
-        .user-table td {
-            padding: 10px;
-            border-bottom: 1px solid #e1e1e1;
+        .results-table th {
+            background-color: #0f172a;
+            color: var(--text-muted);
+            font-size: 13px;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
         }
 
-        .user-table tr:hover {
-            background: #f8f9fa;
+        .results-table td {
+            font-size: 14px;
+        }
+
+        .results-table tr:hover {
+            background-color: rgba(255, 255, 255, 0.02);
+        }
+
+        .no-results {
+            text-align: center;
+            color: var(--text-muted);
+            padding: 30px;
+            font-size: 15px;
+        }
+
+        .badge {
+            display: inline-block;
+            padding: 4px 8px;
+            border-radius: 4px;
+            font-size: 12px;
+            font-weight: 600;
+            background-color: rgba(59, 130, 246, 0.15);
+            color: #60a5fa;
         }
     </style>
 </head>
 <body>
     <div class="container">
-        <div class="login-box">
-            <div class="logo">
-                <h1><span class="tech">Tecno</span>Corp</h1>
-                <p>Intranet Corporativa - Acceso Empleados</p>
+        <div class="card">
+            <div class="header">
+                <h1>💼 TecnoCorp ERP - Recursos Humanos</h1>
+                <p>Panel de Consulta y Gestión de Personal de la Empresa</p>
             </div>
 
-            <form id="loginForm">
-                <div class="form-group">
-                    <label for="username">👤 Usuario</label>
-                    <input type="text" id="username" placeholder="Ingrese su usuario" required>
-                </div>
-                <div class="form-group">
-                    <label for="password">🔒 Contraseña</label>
-                    <input type="text" id="password" placeholder="Ingrese su contraseña" required>
-                </div>
-                <button type="submit" class="btn-login">Iniciar Sesión</button>
+            <form class="search-form" method="POST">
+                <input type="text" name="q" class="search-input" placeholder="Buscar por nombre o departamento..." value="<?php echo htmlspecialchars($search); ?>" required>
+                <button type="submit" class="search-btn">Buscar</button>
             </form>
 
-            <div class="footer-text">
-                ¿Problemas de acceso? Contacte a soporte@tecnocorp.com
-            </div>
+            <?php if ($error_message !== ''): ?>
+                <div class="error-alert">
+                    <strong>Error de base de datos:</strong><br>
+                    <?php echo htmlspecialchars($error_message); ?>
+                </div>
+            <?php endif; ?>
+
+            <?php if ($search !== ''): ?>
+                <?php if (!empty($output)): ?>
+                    <table class="results-table">
+                        <thead>
+                            <tr>
+                                <th>Nombre</th>
+                                <th>Email</th>
+                                <th>Departamento</th>
+                                <th>Salario</th>
+                                <th>SSN (Seguro Social)</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <?php foreach ($output as $row): ?>
+                                <tr>
+                                    <td><strong><?php echo htmlspecialchars($row['name']); ?></strong></td>
+                                    <td><?php echo htmlspecialchars($row['email']); ?></td>
+                                    <td><span class="badge"><?php echo htmlspecialchars($row['department']); ?></span></td>
+                                    <td><?php echo isset($row['salary']) ? '$' . htmlspecialchars($row['salary']) : '-'; ?></td>
+                                    <td><?php echo isset($row['ssn']) ? htmlspecialchars($row['ssn']) : '-'; ?></td>
+                                </tr>
+                            <?php endforeach; ?>
+                        </tbody>
+                    </table>
+                <?php elseif ($error_message === ''): ?>
+                    <div class="no-results">
+                        No se encontraron empleados que coincidan con la búsqueda.
+                    </div>
+                <?php endif; ?>
+            <?php endif; ?>
         </div>
     </div>
-
-    <!-- Modal para mostrar el análisis -->
-    <div class="modal" id="analysisModal">
-        <div class="modal-content">
-            <div class="modal-header">
-                <h2>🔍 Análisis de la Inyección SQL</h2>
-                <button class="close-btn" onclick="closeModal()">✕</button>
-            </div>
-            <div id="modalBody"></div>
-        </div>
-    </div>
-
-    <script>
-        // ============================================
-        // BASE DE DATOS SIMULADA (En memoria)
-        // ============================================
-        const database = {
-            usuarios: [
-                { id: 1, username: 'admin', password: 'admin123', nombre: 'Administrador Sistema', rol: 'admin', email: 'admin@tecnocorp.com' },
-                { id: 2, username: 'juan.perez', password: 'juan2024', nombre: 'Juan Pérez', rol: 'empleado', email: 'juan.perez@tecnocorp.com' },
-                { id: 3, username: 'maria.garcia', password: 'maria2024', nombre: 'María García', rol: 'gerente', email: 'maria.garcia@tecnocorp.com' },
-                { id: 4, username: 'carlos.lopez', password: 'carlos2024', nombre: 'Carlos López', rol: 'empleado', email: 'carlos.lopez@tecnocorp.com' },
-                { id: 5, username: 'ana.martinez', password: 'ana2024', nombre: 'Ana Martínez', rol: 'empleado', email: 'ana.martinez@tecnocorp.com' }
-            ]
-        };
-
-        // ============================================
-        // FUNCIÓN VULNERABLE A SQL INJECTION
-        // ============================================
-        function loginVulnerable(username, password) {
-            // ¡ESTA ES LA VULNERABILIDAD! Concatenación directa de datos del usuario
-            const query = `SELECT * FROM usuarios WHERE username = '${username}' AND password = '${password}'`;
-            
-            console.log('🔴 Consulta SQL construida (VULNERABLE):', query);
-            
-            // Simulación del motor SQL
-            const resultado = {
-                success: false,
-                query: query,
-                explicacion: '',
-                datos: null,
-                tipoAtaque: ''
-            };
-
-            // ============================================
-            // ANÁLISIS DE LA INYECCIÓN
-            // ============================================
-            
-            // Detectar intentos de inyección SQL
-            if (username.includes("'") || password.includes("'")) {
-                resultado.tipoAtaque = 'Inyección SQL detectada';
-                
-                // Analizar diferentes tipos de ataques
-                if (username.includes("OR 1=1") || password.includes("OR 1=1") || 
-                    username.includes("OR '1'='1") || password.includes("OR '1'='1")) {
-                    resultado.explicacion = `
-                        <div class="explanation">
-                            <h4>🎯 Ataque: Bypass de Autenticación con OR 1=1</h4>
-                            <p>
-                                <strong>¿Qué hace el atacante?</strong> Inyecta <code>' OR 1=1 --</code> para hacer que la condición 
-                                siempre sea verdadera, ignorando completamente la verificación de contraseña.
-                            </p>
-                            <p>
-                                <strong>La consulta original:</strong> <code>SELECT * FROM usuarios WHERE username = '[INPUT]' AND password = '[INPUT]'</code>
-                            </p>
-                            <p>
-                                <strong>Se convierte en:</strong><br>
-                                <code>SELECT * FROM usuarios WHERE username = '' OR 1=1 --' AND password = 'cualquiercosa'</code>
-                            </p>
-                            <p>
-                                <strong>Resultado:</strong> El <code>OR 1=1</code> hace que el WHERE siempre sea TRUE, 
-                                y el <code>--</code> comenta el resto de la consulta. ¡Acceso concedido al primer usuario encontrado!
-                            </p>
-                        </div>
-                    `;
-                    
-                    // Simular: devolver el primer usuario (acceso exitoso)
-                    resultado.success = true;
-                    resultado.datos = database.usuarios[0];
-                }
-                
-                else if (username.includes("UNION") || password.includes("UNION")) {
-                    resultado.explicacion = `
-                        <div class="explanation">
-                            <h4>🎯 Ataque: Extracción de Datos con UNION SELECT</h4>
-                            <p>
-                                <strong>¿Qué hace el atacante?</strong> Usa UNION para añadir su propia consulta y extraer datos 
-                                de otras tablas (ej. contraseñas, emails, etc.)
-                            </p>
-                            <p>
-                                <strong>Ejemplo de payload:</strong> <code>' UNION SELECT username, password FROM usuarios --</code>
-                            </p>
-                            <p>
-                                <strong>La consulta se convierte en:</strong><br>
-                                <code>SELECT * FROM usuarios WHERE username = '' UNION SELECT username, password FROM usuarios --' AND password = ''</code>
-                            </p>
-                            <p>
-                                <strong>Resultado:</strong> Se extraen TODOS los usuarios y contraseñas de la base de datos.
-                            </p>
-                        </div>
-                    `;
-                    
-                    // Simular: devolver todos los usuarios
-                    resultado.success = true;
-                    resultado.datos = database.usuarios;
-                    resultado.todosLosUsuarios = true;
-                }
-                
-                else if (username.includes("--")) {
-                    resultado.explicacion = `
-                        <div class="explanation">
-                            <h4>🎯 Ataque: Bypass de Contraseña con Comentarios (--)</h4>
-                            <p>
-                                <strong>¿Qué hace el atacante?</strong> Usa <code>admin' --</code> para comentar la parte de la contraseña.
-                            </p>
-                            <p>
-                                <strong>La consulta se convierte en:</strong><br>
-                                <code>SELECT * FROM usuarios WHERE username = 'admin' --' AND password = 'cualquiercosa'</code>
-                            </p>
-                            <p>
-                                <strong>Resultado:</strong> Solo verifica el usuario, ¡la contraseña es ignorada!
-                            </p>
-                        </div>
-                    `;
-                    
-                    // Extraer el nombre de usuario real antes de la inyección
-                    const usuarioReal = username.split("'")[0];
-                    const usuarioEncontrado = database.usuarios.find(u => u.username === usuarioReal);
-                    
-                    if (usuarioEncontrado) {
-                        resultado.success = true;
-                        resultado.datos = usuarioEncontrado;
-                    }
-                }
-            }
-            
-            // ============================================
-            // BÚSQUEDA NORMAL (SIN INYECCIÓN)
-            // ============================================
-            if (!resultado.success) {
-                const usuarioEncontrado = database.usuarios.find(
-                    u => u.username === username && u.password === password
-                );
-                
-                if (usuarioEncontrado) {
-                    resultado.success = true;
-                    resultado.datos = usuarioEncontrado;
-                    resultado.explicacion = `
-                        <div class="explanation">
-                            <h4>✅ Login Normal (Sin inyección SQL)</h4>
-                            <p>
-                                <strong>Consulta ejecutada:</strong><br>
-                                <code>${query}</code>
-                            </p>
-                            <p>
-                                <strong>Usuario y contraseña coinciden.</strong> Acceso legítimo concedido.
-                            </p>
-                        </div>
-                    `;
-                } else {
-                    resultado.explicacion = `
-                        <div class="explanation">
-                            <h4>❌ Login Fallido</h4>
-                            <p>
-                                <strong>Consulta ejecutada:</strong><br>
-                                <code>${query}</code>
-                            </p>
-                            <p>
-                                <strong>Usuario o contraseña incorrectos.</strong>
-                            </p>
-                        </div>
-                    `;
-                }
-            }
-            
-            return resultado;
-        }
-
-        // ============================================
-        // FUNCIÓN SEGURA (Cómo debería hacerse)
-        // ============================================
-        function loginSeguro(username, password) {
-            // Usando parámetros preparados (simulado)
-            const querySegura = `SELECT * FROM usuarios WHERE username = ? AND password = ?`;
-            
-            const usuarioEncontrado = database.usuarios.find(
-                u => u.username === username && u.password === password
-            );
-            
-            return {
-                success: !!usuarioEncontrado,
-                datos: usuarioEncontrado,
-                querySegura: querySegura,
-                queryReal: `SELECT * FROM usuarios WHERE username = '${username}' AND password = '${password}'`
-            };
-        }
-
-        // ============================================
-        // MANEJO DEL FORMULARIO
-        // ============================================
-        document.getElementById('loginForm').addEventListener('submit', function(e) {
-            e.preventDefault();
-            
-            const username = document.getElementById('username').value;
-            const password = document.getElementById('password').value;
-            
-            console.log('='.repeat(50));
-            console.log('Intento de login:');
-            console.log('Usuario:', username);
-            console.log('Contraseña:', password);
-            
-            // Ejecutar login vulnerable
-            const resultadoVulnerable = loginVulnerable(username, password);
-            
-            // Ejecutar login seguro (para comparar)
-            const resultadoSeguro = loginSeguro(username, password);
-            
-            // Mostrar análisis
-            mostrarAnalisis(resultadoVulnerable, resultadoSeguro, username, password);
-        });
-
-        function mostrarAnalisis(resultadoVulnerable, resultadoSeguro, username, password) {
-    const modal = document.getElementById('analysisModal');
-    const modalBody = document.getElementById('modalBody');
-    
-    const statusBadge = resultadoVulnerable.success 
-        ? '<span class="success-badge">✓ Acceso Concedido</span>'
-        : '<span class="danger-badge">✗ Acceso Denegado</span>';
-
-    const statusBadgeSeguro = resultadoSeguro.success 
-        ? '<span class="success-badge">✓ Acceso Concedido</span>'
-        : '<span class="danger-badge">✗ Acceso Denegado</span>';
-    
-    let usuariosHTML = '';
-    if (resultadoVulnerable.success && resultadoVulnerable.todosLosUsuarios) {
-        usuariosHTML = `
-            <h4>⚠️ DATOS EXTRAÍDOS DE TODOS LOS USUARIOS:</h4>
-            <table class="user-table">
-                <tr>
-                    <th>Usuario</th>
-                    <th>Contraseña</th>
-                    <th>Nombre</th>
-                    <th>Email</th>
-                </tr>
-                ${resultadoVulnerable.datos.map(u => `
-                    <tr>
-                        <td>${u.username}</td>
-                        <td>${u.password}</td>
-                        <td>${u.nombre}</td>
-                        <td>${u.email}</td>
-                    </tr>
-                `).join('')}
-            </table>
-        `;
-    } else if (resultadoVulnerable.success) {
-        usuariosHTML = `
-            <h4>👤 Usuario autenticado:</h4>
-            <p><strong>Nombre:</strong> ${resultadoVulnerable.datos.nombre}</p>
-            <p><strong>Rol:</strong> ${resultadoVulnerable.datos.rol}</p>
-            <p><strong>Email:</strong> ${resultadoVulnerable.datos.email}</p>
-        `;
-    }
-    
-    modalBody.innerHTML = `
-        <h3>${statusBadge} Sistema Vulnerable (Concatenación SQL)</h3>
-        
-        <div class="sql-query">
-            ${resultadoVulnerable.query}
-        </div>
-        
-        ${resultadoVulnerable.explicacion}
-        ${usuariosHTML}
-        
-        <hr style="margin: 25px 0; border: 1px solid #e1e1e1;">
-        
-        <h3>${statusBadgeSeguro} Sistema Seguro (Consultas Preparadas)</h3>
-        
-        <div class="explanation" style="border-left-color: #28a745;">
-            <h4 style="color: #155724;">🔒 Cómo se protege una aplicación real:</h4>
-            <p>
-                <strong>Consulta parametrizada:</strong><br>
-                <code>${resultadoSeguro.querySegura}</code><br>
-                <small>Parámetros: [${username}, ${password}]</small>
-            </p>
-            <p>
-                <strong>¿Por qué es seguro?</strong> Los parámetros se envían separados del código SQL. 
-                El motor de base de datos NUNCA interpreta los datos como código. 
-                Aunque se ingrese <code>' OR 1=1 --</code>, se trata como un string literal, no como SQL.
-            </p>
-        </div>
-        
-        <div class="explanation" style="border-left-color: #667eea; margin-top: 15px;">
-            <h4 style="color: #667eea;">🛡️ Medidas de seguridad adicionales:</h4>
-            <ul style="color: #666; font-size: 14px; line-height: 1.8;">
-                <li><strong>Consultas preparadas (Prepared Statements)</strong> - La principal defensa</li>
-                <li><strong>Validación de entrada</strong> - Rechazar caracteres peligrosos</li>
-                <li><strong>Principio de menor privilegio</strong> - La app usa un usuario de BD con permisos limitados</li>
-                <li><strong>WAF (Web Application Firewall)</strong> - Detecta y bloquea patrones de ataque</li>
-                <li><strong>Encriptación de contraseñas</strong> - Hash + Salt (bcrypt, argon2)</li>
-                <li><strong>Logs y monitoreo</strong> - Detectar intentos de inyección</li>
-            </ul>
-        </div>
-    `;
-    
-    modal.style.display = 'flex';
-}
-
-        function closeModal() {
-            document.getElementById('analysisModal').style.display = 'none';
-        }
-
-        // Cerrar modal con Escape o click fuera
-        document.getElementById('analysisModal').addEventListener('click', function(e) {
-            if (e.target === this) {
-                closeModal();
-            }
-        });
-
-        document.addEventListener('keydown', function(e) {
-            if (e.key === 'Escape') {
-                closeModal();
-            }
-        });
-
-        // ============================================
-        // EJEMPLOS DE ATAQUE EN CONSOLA
-        // ============================================
-        console.log('🔴 BASE DE DATOS SIMULADA - TECNOCORP INTRANET');
-        console.log('='.repeat(50));
-        console.log('Usuarios legítimos en la base de datos:');
-        database.usuarios.forEach(u => {
-            console.log(`  - ${u.username} / ${u.password} (${u.nombre})`);
-        });
-        console.log('');
-        console.log('💉 PRUEBA ESTOS PAYLOADS DE SQL INJECTION:');
-        console.log('');
-        console.log('1. Bypass de autenticación:');
-        console.log('   Usuario: \' OR 1=1 --');
-        console.log('   Contraseña: cualquiercosa');
-        console.log('');
-        console.log('2. Bypass sin conocer usuario:');
-        console.log('   Usuario: admin\' --');
-        console.log('   Contraseña: cualquiercosa');
-        console.log('');
-        console.log('3. Extraer todos los usuarios:');
-        console.log('   Usuario: \' UNION SELECT username, password FROM usuarios --');
-        console.log('   Contraseña: cualquiercosa');
-        console.log('');
-        console.log('4. Login normal (sin inyección):');
-        console.log('   Usuario: admin');
-        console.log('   Contraseña: admin123');
-        console.log('='.repeat(50));
-    </script>
 </body>
 </html>
 EOF
 
 rm -f /var/www/html/index.html
 
-# 5. Arranque y verificación
+# 6. Arranque y verificación
 echo "[*] Arrancando Apache..."
 apache2ctl stop > /dev/null 2>&1
 sleep 1
@@ -666,7 +314,7 @@ sleep 2
 if curl -s --head http://localhost | grep "200 OK" > /dev/null; then
     echo "[+] Despliegue completado: Web activa en puerto 80."
 else
-    echo "[!] Error detectado. Reintentando..."
+    echo "[!] Error detectado. Reintentando con modo debug..."
     source /etc/apache2/envvars && apache2 -k start
 fi
 

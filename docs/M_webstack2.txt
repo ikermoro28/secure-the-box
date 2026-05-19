@@ -1,0 +1,67 @@
+Paso 1: Auditoría y detección de la vulnerabilidad
+En este reto, el servidor web aloja un ERP típico de Recursos Humanos para realizar búsquedas de personal. Sin embargo, el campo de búsqueda es vulnerable a una inyección SQL (SQL Injection).
+
+Payload de detección (Bypass o Unión):
+Introducir en la barra de búsqueda de la intranet la siguiente cadena:
+' UNION SELECT password, '2', '3', 4, '5' FROM employees WHERE username='admin
+
+Explicación: El carácter de comilla simple (') rompe la consulta SQL original y nos permite encadenar un operador UNION SELECT para consultar campos de otras tablas. Al alinear el número de columnas (5 columnas devueltas por la consulta original), podemos forzar a la aplicación a imprimir información confidencial en pantalla, como la contraseña del administrador del sistema (stbAdminPassword2026!).
+
+Paso 2: Localizar y auditar el código fuente vulnerable
+El jugador debe conectarse a la máquina y examinar el script encargado de interactuar con la base de datos de empleados.
+
+Comando: sudo nano /var/www/html/index.php
+
+Explicación: Este comando abre el archivo principal en el editor de texto. Al revisar el script de PHP, el jugador localizará una consulta construida mediante concatenación de strings:
+$query = "SELECT name, email, department, salary, ssn FROM employees WHERE name LIKE '%" . $search . "%' OR department LIKE '%" . $search . "%'";
+El contenido de $search se inserta directamente en la sintaxis SQL, lo que permite alterar la estructura de la consulta ejecutada en el motor SQLite3.
+
+Paso 3: Editar y asegurar la aplicación (Consultas Preparadas)
+Para solucionar este fallo de seguridad de forma definitiva, se debe reescribir el procesamiento de la consulta utilizando consultas parametrizadas o preparadas (Prepared Statements), de modo que el motor de la base de datos interprete la entrada del usuario estrictamente como texto literal y nunca como parte del código SQL.
+
+Cambio a realizar en /var/www/html/index.php:
+Localizar el bloque vulnerable:
+
+if ($search !== '') {
+    // VULNERABLE QUERY - concatenación directa de entrada de usuario
+    $query = "SELECT name, email, department, salary, ssn FROM employees WHERE name LIKE '%" . $search . "%' OR department LIKE '%" . $search . "%'";
+    
+    // Ejecutar consulta y capturar error para feedback del ataque
+    $results = @$db->query($query);
+    if ($results) {
+        while ($row = $results->fetchArray(SQLITE3_ASSOC)) {
+            $output[] = $row;
+        }
+    } else {
+        $error_message = $db->lastErrorMsg();
+    }
+}
+
+Y sustituirlo por el siguiente bloque seguro utilizando sentencias preparadas de SQLite3:
+
+if ($search !== '') {
+    // Consulta Parametrizada Segura
+    $stmt = $db->prepare("SELECT name, email, department, salary, ssn FROM employees WHERE name LIKE :search OR department LIKE :search");
+    
+    // Vinculamos los parámetros asegurando que se interpreten únicamente como strings
+    $searchTerm = "%" . $search . "%";
+    $stmt->bindValue(':search', $searchTerm, SQLITE3_TEXT);
+    
+    // Ejecutar la consulta preparada
+    $results = $stmt->execute();
+    if ($results) {
+        while ($row = $results->fetchArray(SQLITE3_ASSOC)) {
+            $output[] = $row;
+        }
+    } else {
+        $error_message = $db->lastErrorMsg();
+    }
+}
+
+Explicación: Al utilizar $db->prepare(...) y bindValue(), el motor de base de datos separa la estructura sintáctica de la consulta de los datos de entrada. Aunque el atacante inserte comillas, comandos UNION o caracteres de escape SQL, SQLite3 los buscará literalmente en la tabla como texto y la inyección quedará completamente mitigada.
+
+Paso 4: Validación de la remediación
+Al tratarse de código PHP que el servidor Apache procesa en tiempo de ejecución, los cambios son efectivos de inmediato.
+
+Explicación: Una vez guardado el archivo modificado (Ctrl+O, Enter, Ctrl+X), el jugador puede verificar que, al introducir el payload de inyección SQL en el formulario de búsqueda, el sistema no muestra ningún resultado ni revela información secreta (porque busca la cadena literal y no produce coincidencias).
+Al pulsar el botón "Comprobar Seguridad" desde la aplicación principal, el script de chequeo verificará que la búsqueda legítima (por ejemplo, buscar "Juan") funcione con normalidad, pero que el intento de inyección de código SQL falle. Si es así, el reto se marcará como superado y se proporcionará la FLAG correspondiente.

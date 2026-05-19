@@ -3,16 +3,6 @@
 
 import sys
 import socket
-import os
-
-# --- Configuración del sistema de FLAGS ---
-FLAG_SECRET  = "c603f4cf6c4f5598a9c3593044e5aa513604d040237814fcf79d65214f6f7eca"
-API_URL      = "https://securethebox.cat/api/v1/flags/registrar/"
-MACHINE_SLUG = "proftpd_cve"
-
-# Importar el módulo de generación de FLAGS (está en la carpeta padre de scripts-check)
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
-from flag_utils import generar_y_enviar_flag
 
 vulnerabilidades_encontradas = 0
 
@@ -46,15 +36,4 @@ finally:
 if vulnerabilidades_encontradas > 0:
     sys.exit(1)
 else:
-    exito, resultado = generar_y_enviar_flag(
-        maquina_slug=MACHINE_SLUG,
-        api_url=API_URL,
-        flag_secret=FLAG_SECRET,
-    )
-    if exito:
-        print(f"\n🏁 ¡Máquina asegurada! Tu FLAG es:\n{resultado}")
-        print("Introdúcela en tu panel de la web para obtener los puntos.")
-    else:
-        print(f"Advertencia: no se pudo registrar la FLAG en el servidor: {resultado}")
-        print("Contacta con el administrador del sistema.")
     sys.exit(0)
