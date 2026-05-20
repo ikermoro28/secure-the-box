@@ -90,10 +90,16 @@ class FlagPopupDialog(ctk.CTkToplevel):
         )
         self.desc_label.pack(pady=(0, 10))
 
+        self.flag_val = flag
+
+        # Contenedor horizontal para la entrada de la FLAG y el botón de copiar
+        flag_container = ctk.CTkFrame(main_frame, fg_color="transparent")
+        flag_container.pack(pady=10)
+
         # Entrada para copiar la FLAG
         self.flag_entry = ctk.CTkEntry(
-            main_frame,
-            width=450,
+            flag_container,
+            width=380,
             height=40,
             justify="center",
             font=ctk.CTkFont(family="Consolas", size=14, weight="bold"),
@@ -103,7 +109,21 @@ class FlagPopupDialog(ctk.CTkToplevel):
         )
         self.flag_entry.insert(0, flag)
         self.flag_entry.configure(state="readonly")
-        self.flag_entry.pack(pady=10)
+        self.flag_entry.pack(side="left", padx=(0, 10))
+
+        # Botón de Copiar (Icono minimalista)
+        self.btn_copy = ctk.CTkButton(
+            flag_container,
+            text="⧉",
+            width=40,
+            height=40,
+            font=ctk.CTkFont(size=18),
+            fg_color="transparent",
+            text_color="white",
+            hover_color="#333333",
+            command=self.copy_flag
+        )
+        self.btn_copy.pack(side="left")
 
         # Instrucción sobre la web
         self.web_label = ctk.CTkLabel(
@@ -124,6 +144,14 @@ class FlagPopupDialog(ctk.CTkToplevel):
             command=self.on_close
         )
         self.btn_close.pack()
+
+    def copy_flag(self):
+        self.clipboard_clear()
+        self.clipboard_append(self.flag_val)
+        self.update()
+        
+        self.btn_copy.configure(text="✓", text_color="#28a745")
+        self.after(1500, lambda: self.btn_copy.configure(text="⧉", text_color="white"))
 
     def on_close(self):
         if hasattr(self, '_closed') and self._closed:

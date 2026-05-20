@@ -1,67 +1,71 @@
 Paso 1: Auditoría y detección de la vulnerabilidad
-En este reto, el servidor web aloja un ERP típico de Recursos Humanos para realizar búsquedas de personal. Sin embargo, el campo de búsqueda es vulnerable a una inyección SQL (SQL Injection).
+En este reto, el servidor web aloja un portal de login para empleados de la intranet corporativa (TecnoCorp). El campo de entrada de usuario es vulnerable a inyección SQL (SQL Injection Authentication Bypass).
 
-Payload de detección (Bypass o Unión):
-Introducir en la barra de búsqueda de la intranet la siguiente cadena:
-' UNION SELECT password, '2', '3', 4, '5' FROM employees WHERE username='admin
+Payload de detección (Bypass de Autenticación):
+1. Acceder al portal de login.
+2. Introducir en el campo "Usuario" la siguiente cadena:
+   admin' --
+3. Introducir cualquier texto aleatorio (o dejar vacío) en el campo "Contraseña".
+4. Pulsar en "Iniciar Sesión".
 
-Explicación: El carácter de comilla simple (') rompe la consulta SQL original y nos permite encadenar un operador UNION SELECT para consultar campos de otras tablas. Al alinear el número de columnas (5 columnas devueltas por la consulta original), podemos forzar a la aplicación a imprimir información confidencial en pantalla, como la contraseña del administrador del sistema (stbAdminPassword2026!).
+Explicación: El carácter de comilla simple (') interrumpe la sintaxis de la consulta original. La secuencia de guiones dobles y espacio (' --) se interpreta como el operador de comentario en SQLite3, haciendo que el motor de base de datos ignore por completo la comprobación del campo de contraseña. Al resolver la consulta, el servidor valida al usuario "admin" directamente e inicia sesión en su nombre. Al acceder al panel, se muestra el rol "Administrador" y se revelan sus datos privados (como la contraseña en texto plano: "stbAdminPassword2026!").
 
 Paso 2: Localizar y auditar el código fuente vulnerable
-El jugador debe conectarse a la máquina y examinar el script encargado de interactuar con la base de datos de empleados.
+El jugador debe conectarse a la máquina y examinar el script de autenticación para comprobar la consulta SQL insegura.
 
 Comando: sudo nano /var/www/html/index.php
 
-Explicación: Este comando abre el archivo principal en el editor de texto. Al revisar el script de PHP, el jugador localizará una consulta construida mediante concatenación de strings:
-$query = "SELECT name, email, department, salary, ssn FROM employees WHERE name LIKE '%" . $search . "%' OR department LIKE '%" . $search . "%'";
-El contenido de $search se inserta directamente en la sintaxis SQL, lo que permite alterar la estructura de la consulta ejecutada en el motor SQLite3.
+Explicación: Este comando abre el archivo del portal de login. Al buscar la lógica de autenticación en PHP, se localizará una consulta construida por concatenación directa de entradas de usuario:
+$query = "SELECT * FROM users WHERE username = '" . $username . "' AND password = '" . $password . "'";
+Al concatenar la variable $username, se posibilita la alteración estructural de la consulta SQL ejecutada.
 
 Paso 3: Editar y asegurar la aplicación (Consultas Preparadas)
-Para solucionar este fallo de seguridad de forma definitiva, se debe reescribir el procesamiento de la consulta utilizando consultas parametrizadas o preparadas (Prepared Statements), de modo que el motor de la base de datos interprete la entrada del usuario estrictamente como texto literal y nunca como parte del código SQL.
+Para corregir esta vulnerabilidad de forma segura y definitiva, se debe reescribir la autenticación utilizando consultas parametrizadas o preparadas (Prepared Statements) para que los datos de entrada del usuario se pasen por canales aislados de la lógica sintáctica SQL.
 
 Cambio a realizar en /var/www/html/index.php:
-Localizar el bloque vulnerable:
+Localizar el bloque de validación vulnerable:
 
-if ($search !== '') {
-    // VULNERABLE QUERY - concatenación directa de entrada de usuario
-    $query = "SELECT name, email, department, salary, ssn FROM employees WHERE name LIKE '%" . $search . "%' OR department LIKE '%" . $search . "%'";
+if ($login_attempted && $username !== '') {
+    // VULNERABLE QUERY - concatenación directa del campo de usuario
+    $query = "SELECT * FROM users WHERE username = '" . $username . "' AND password = '" . $password . "'";
     
-    // Ejecutar consulta y capturar error para feedback del ataque
     $results = @$db->query($query);
     if ($results) {
-        while ($row = $results->fetchArray(SQLITE3_ASSOC)) {
-            $output[] = $row;
+        $user = $results->fetchArray(SQLITE3_ASSOC);
+        if (!$user) {
+            $error_message = "Credenciales incorrectas.";
         }
     } else {
-        $error_message = $db->lastErrorMsg();
+        $error_message = "Error en la consulta: " . $db->lastErrorMsg();
     }
 }
 
-Y sustituirlo por el siguiente bloque seguro utilizando sentencias preparadas de SQLite3:
+Y sustituirlo por la implementación segura utilizando sentencias preparadas de la clase SQLite3 de PHP:
 
-if ($search !== '') {
-    // Consulta Parametrizada Segura
-    $stmt = $db->prepare("SELECT name, email, department, salary, ssn FROM employees WHERE name LIKE :search OR department LIKE :search");
+if ($login_attempted && $username !== '') {
+    // Consulta Parametrizada Segura con SQLite3
+    $stmt = $db->prepare("SELECT * FROM users WHERE username = :username AND password = :password");
     
-    // Vinculamos los parámetros asegurando que se interpreten únicamente como strings
-    $searchTerm = "%" . $search . "%";
-    $stmt->bindValue(':search', $searchTerm, SQLITE3_TEXT);
+    // Vinculamos de manera segura ambos valores indicando que deben ser procesados solo como texto literal
+    $stmt->bindValue(':username', $username, SQLITE3_TEXT);
+    $stmt->bindValue(':password', $password, SQLITE3_TEXT);
     
-    // Ejecutar la consulta preparada
+    // Ejecutar la consulta de forma segura
     $results = $stmt->execute();
     if ($results) {
-        while ($row = $results->fetchArray(SQLITE3_ASSOC)) {
-            $output[] = $row;
+        $user = $results->fetchArray(SQLITE3_ASSOC);
+        if (!$user) {
+            $error_message = "Credenciales incorrectas.";
         }
     } else {
-        $error_message = $db->lastErrorMsg();
+        $error_message = "Error en la consulta: " . $db->lastErrorMsg();
     }
 }
 
-Explicación: Al utilizar $db->prepare(...) y bindValue(), el motor de base de datos separa la estructura sintáctica de la consulta de los datos de entrada. Aunque el atacante inserte comillas, comandos UNION o caracteres de escape SQL, SQLite3 los buscará literalmente en la tabla como texto y la inyección quedará completamente mitigada.
+Explicación: Con prepare() y bindValue(), el motor de base de datos compila la consulta primero con los marcadores (:username y :password). Posteriormente, inyecta los datos como cadenas literales puras. Aunque se intente introducir el payload "admin' --", SQLite3 buscará un usuario que se llame exactamente "admin' --" y no interpretará las comillas ni los guiones como operadores SQL.
 
 Paso 4: Validación de la remediación
-Al tratarse de código PHP que el servidor Apache procesa en tiempo de ejecución, los cambios son efectivos de inmediato.
+Al tratarse de código PHP que el servidor Apache procesa en tiempo de ejecución, los cambios se aplican al guardar el archivo.
 
-Explicación: Una vez guardado el archivo modificado (Ctrl+O, Enter, Ctrl+X), el jugador puede verificar que, al introducir el payload de inyección SQL en el formulario de búsqueda, el sistema no muestra ningún resultado ni revela información secreta (porque busca la cadena literal y no produce coincidencias).
-Al pulsar el botón "Comprobar Seguridad" desde la aplicación principal, el script de chequeo verificará que la búsqueda legítima (por ejemplo, buscar "Juan") funcione con normalidad, pero que el intento de inyección de código SQL falle. Si es así, el reto se marcará como superado y se proporcionará la FLAG correspondiente.
+Explicación: Una vez guardado el archivo modificado (Ctrl+O, Enter, Ctrl+X), el jugador puede verificar que al volver a intentar el bypass con "admin' --" en la web corporativa, el sistema devuelve un error de "Credenciales incorrectas". Sin embargo, si inicia sesión de forma legítima (por ejemplo, con usuario "juan.perez" y contraseña "juanperez123"), la sesión se inicia con éxito mostrando su rol "Recursos Humanos".
+Al pulsar el botón "Comprobar Seguridad" desde la aplicación principal, el script de chequeo automatizado intentará realizar un inicio de sesión legítimo (debe funcionar) y un bypass de inicio de sesión (debe fallar). Si se cumplen ambos criterios, el reto se marca como superado y se proporcionará la FLAG correspondiente.
