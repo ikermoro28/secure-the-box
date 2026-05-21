@@ -209,28 +209,60 @@ class SecureTheBoxApp(ctk.CTk):
 
         self.cargar_lista_retos()
 
-        self.textbox_log = ctk.CTkTextbox(self, height=150, font=("Consolas", 12))
-        self.textbox_log.pack(pady=10, padx=20, fill="x")
+        # Frame exterior que simula el borde del terminal
+        self.frame_log = ctk.CTkFrame(self, fg_color="#1d1e1e", corner_radius=6,
+                                      border_width=2, border_color="#3d3d3d")
+        self.frame_log.pack(pady=10, padx=20, fill="x")
+
+        # Fila superior con etiqueta a la izquierda y botón limpiar a la derecha
+        header_log = ctk.CTkFrame(self.frame_log, fg_color="transparent")
+        header_log.pack(fill="x", padx=4, pady=(8, 0))
+        ctk.CTkLabel(
+            header_log, text="TERMINAL",
+            text_color="#7FDE62", font=ctk.CTkFont(size=12, weight="bold")
+        ).pack(side="left", padx=(6, 0))
+        self.btn_limpiar = ctk.CTkButton(
+            header_log, text="limpiar",
+            fg_color="transparent", hover_color="#2e2e2e",
+            text_color="white", font=ctk.CTkFont(size=12),
+            width=60, height=18, command=self.limpiar_log
+        )
+        self.btn_limpiar.pack(side="right")
+
+        self.textbox_log = ctk.CTkTextbox(self.frame_log, height=140, font=("Consolas", 12),
+                                          fg_color="transparent", border_width=0)
+        self.textbox_log.pack(fill="x", padx=4, pady=(0, 4))
         self.textbox_log.configure(state="disabled")
         self.log("Sistema iniciado. Selecciona una máquina y despliega el escenario...")
+
+        self.progress_bar = ctk.CTkProgressBar(self, mode="determinate", height=8,
+                                               progress_color="#7FDE62")
+        self.progress_bar.set(0)
+        self.progress_bar.pack(pady=(0, 5), padx=20, fill="x")
+        self.progress_bar.pack_forget()
+        self._progress_running = False
 
         self.frame_buttons = ctk.CTkFrame(self, fg_color="transparent")
         self.frame_buttons.pack(pady=15)
 
-        self.btn_launch = ctk.CTkButton(self.frame_buttons, text="🚀 DESPLEGAR ESCENARIO", width=220, 
+        self.btn_launch = ctk.CTkButton(self.frame_buttons, text="🚀 DESPLEGAR ESCENARIO", width=220,
                                         command=self.start_launch_thread, font=ctk.CTkFont(weight="bold", size=14))
         self.btn_launch.grid(row=0, column=0, padx=10)
 
-        self.btn_stop = ctk.CTkButton(self.frame_buttons, text="⏹ DETENER RETO", width=220, 
-                                      command=self.show_inline_confirmation, fg_color="#a51f1f", 
+        self.btn_stop = ctk.CTkButton(self.frame_buttons, text="⏹ DETENER RETO", width=220,
+                                      command=self.show_inline_confirmation, fg_color="#a51f1f",
                                       hover_color="#701414", font=ctk.CTkFont(weight="bold", size=14), state="disabled")
         self.btn_stop.grid(row=0, column=1, padx=10)
 
-        self.btn_check = ctk.CTkButton(self.frame_buttons, text="✅ COMPROBAR SEGURIDAD", width=220, 
-                                      command=self.start_check_thread, fg_color="#28a745", 
+        self.btn_check = ctk.CTkButton(self.frame_buttons, text="✅ COMPROBAR SEGURIDAD", width=220,
+                                      command=self.start_check_thread, fg_color="#28a745",
                                       hover_color="#218838", text_color="white", font=ctk.CTkFont(weight="bold", size=14))
-        
-        self.btn_confirm_yes = ctk.CTkButton(self.frame_buttons, text="⚠️ SÍ, DESTRUIR", command=self.execute_stop, 
+
+        self.btn_terminal = ctk.CTkButton(self.frame_buttons, text="ABRIR TERMINAL", width=220,
+                                          command=self.abrir_terminal, fg_color="#1f538d",
+                                          hover_color="#163d6b", font=ctk.CTkFont(weight="bold", size=14))
+
+        self.btn_confirm_yes = ctk.CTkButton(self.frame_buttons, text="⚠️ SÍ, DESTRUIR", command=self.execute_stop,
                                              fg_color="#a51f1f", hover_color="#701414", font=ctk.CTkFont(weight="bold", size=14))
         self.btn_confirm_no = ctk.CTkButton(self.frame_buttons, text="Cancelar", command=self.hide_inline_confirmation, font=ctk.CTkFont(weight="bold", size=14))
 
@@ -370,6 +402,7 @@ class SecureTheBoxApp(ctk.CTk):
         self.btn_launch.grid_remove()
         self.btn_stop.grid_remove()
         self.btn_check.grid_remove()
+        self.btn_terminal.grid_remove()
         self.btn_confirm_yes.grid(row=0, column=0, padx=10)
         self.btn_confirm_no.grid(row=0, column=1, padx=10)
         self.log("¿Estás seguro de que quieres destruir el entorno?")
@@ -377,10 +410,13 @@ class SecureTheBoxApp(ctk.CTk):
     def hide_inline_confirmation(self):
         self.btn_confirm_yes.grid_remove()
         self.btn_confirm_no.grid_remove()
-        self.btn_launch.grid()
-        self.btn_stop.grid()
         if self.container_running:
+            self.btn_terminal.grid(row=0, column=0, padx=10)
+            self.btn_stop.grid()
             self.btn_check.grid(row=0, column=2, padx=10)
+        else:
+            self.btn_launch.grid()
+            self.btn_stop.grid()
 
     def execute_stop(self):
         self.hide_inline_confirmation()
@@ -394,6 +430,33 @@ class SecureTheBoxApp(ctk.CTk):
 
     def start_check_thread(self):
         threading.Thread(target=self.check_challenge, daemon=True).start()
+
+    def abrir_terminal(self):
+        if not self.container_running:
+            return
+        if self.usuario_terminal_actual == "root":
+            home_dir = "/root"
+        else:
+            home_dir = f"/home/{self.usuario_terminal_actual}"
+
+        clean_env = {
+            'DISPLAY': os.environ.get('DISPLAY', ':0'),
+            'HOME': os.environ.get('HOME', '/root'),
+            'PATH': '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin',
+            'LANG': os.environ.get('LANG', 'en_US.UTF-8'),
+            'USER': os.environ.get('USER', 'root'),
+        }
+        for var in ('XAUTHORITY', 'DBUS_SESSION_BUS_ADDRESS', 'XDG_RUNTIME_DIR', 'TERM'):
+            if var in os.environ:
+                clean_env[var] = os.environ[var]
+
+        subprocess.Popen([
+            "gnome-terminal", "--", "docker", "exec", "-it",
+            "-u", self.usuario_terminal_actual,
+            "-w", home_dir,
+            self.nombre_contenedor, "/bin/bash"
+        ], env=clean_env)
+        self.log("Terminal abierta.")
 
     def launch_challenge(self):
         r_id = self.reto_seleccionado_id.get()
@@ -409,25 +472,22 @@ class SecureTheBoxApp(ctk.CTk):
         if not ruta_dockerfile:
             ruta_dockerfile = ".dockerfiles/Dockerfile.debian"
 
-        try:
-            with open("challenge_data.json", "r", encoding='utf-8') as f:
-                datos = json.load(f)
-                usuario_objetivo = datos.get("username", "admin")
-        except:
-            usuario_objetivo = "admin"
+        usuario_objetivo = "admin-stb"
 
         self.btn_launch.configure(state="disabled", text="🔨 CONSTRUYENDO...")
-        
+        self.after(0, self._start_progress_bar)
+
         self.log("")
         self.log("INICIANDO PROCESO DE DESPLIEGUE...")
         self.log("Construyendo y configurando el entorno...")
-        self.log("Esto puede tardar un poco...")
-        
+        self.log("Esto puede tardar unos segundos...")
+
         try:
             subprocess.run(["docker", "build", "-q", "-f", ruta_dockerfile, "-t", "secure-the-box", "."], check=True, capture_output=True)
             subprocess.run(["docker", "rm", "-f", self.nombre_contenedor], capture_output=True)
             
-            comando_docker = ["docker", "run", "-d", "-it", "--name", self.nombre_contenedor, "--hostname", "securethebox", "--dns", "8.8.8.8"]
+            hostname_reto = nombre_s.lower().replace(" ", "-")
+            comando_docker = ["docker", "run", "-d", "-it", "--name", self.nombre_contenedor, "--hostname", hostname_reto, "--dns", "8.8.8.8"]
 
             if nombre_s == "Web Securing" or nombre_s == "Web Securing 2":
                 subprocess.run(["fuser", "-k", "6067/tcp"], capture_output=True)
@@ -456,10 +516,12 @@ class SecureTheBoxApp(ctk.CTk):
             else:
                 home_dir = f"/home/{self.usuario_terminal_actual}"
 
+            self.after(0, self._stop_progress_bar)
             self.frame_lista_container.pack_forget()
+            self.frame_log.pack_configure(expand=True, fill="both")
             self.textbox_log.pack_configure(expand=True, fill="both")
             self.container_running = True
-            
+
             self.log("")
             self.log("¡ESCENARIO DESPLEGADO CON ÉXITO!")
             self.log(f"Terminal abierta en {home_dir} como usuario: {self.usuario_terminal_actual}")
@@ -469,19 +531,16 @@ class SecureTheBoxApp(ctk.CTk):
             if nombre_s == "Web Securing" or nombre_s == "Web Securing 2":
                 self.log("Página web desplegada en localhost:6067")
 
-            self.start_time = time.time() 
-            self.btn_launch.configure(text="✅ RETO ACTIVO")
+            self.start_time = time.time()
+            self.btn_launch.grid_remove()
+            self.btn_terminal.grid(row=0, column=0, padx=10)
             self.btn_stop.configure(state="normal")
             self.btn_check.grid(row=0, column=2, padx=10)
-            
-            subprocess.Popen([
-                "gnome-terminal", "--", "docker", "exec", "-it",
-                "-u", self.usuario_terminal_actual,
-                "-w", home_dir,
-                self.nombre_contenedor, "/bin/bash"
-            ])
-    
+
+            self.abrir_terminal()
+
         except Exception as e:
+            self.after(0, self._stop_progress_bar)
             self.log(f"ERROR CRÍTICO: {str(e)}")
             self.log("Revirtiendo cambios...")
             self.reset_ui()
@@ -566,8 +625,36 @@ class SecureTheBoxApp(ctk.CTk):
             
         self.reset_ui()
 
+    def _start_progress_bar(self):
+        self.progress_bar.set(0)
+        self.progress_bar.pack(pady=(0, 5), padx=20, fill="x", before=self.frame_buttons)
+        self._progress_running = True
+        self._advance_progress()
+
+    def _advance_progress(self):
+        if not self._progress_running:
+            return
+        current = self.progress_bar.get()
+        if current < 0.88:
+            # Desacelera conforme se acerca al 88% para que nunca llegue solo al 100%
+            increment = max(0.003, 0.018 * (1 - current))
+            self.progress_bar.set(min(current + increment, 0.88))
+        self.after(150, self._advance_progress)
+
+    def _stop_progress_bar(self):
+        self._progress_running = False
+        self.progress_bar.set(1.0)
+        self.after(500, self.progress_bar.pack_forget)
+
+    def limpiar_log(self):
+        self.textbox_log.configure(state="normal")
+        self.textbox_log.delete("1.0", "end")
+        self.textbox_log.configure(state="disabled")
+
     def reset_ui(self):
+        self.btn_terminal.grid_remove()
         self.btn_launch.configure(state="normal", text="🚀 DESPLEGAR ESCENARIO")
+        self.btn_launch.grid(row=0, column=0, padx=10)
         self.btn_stop.configure(state="disabled", text="⏹ DETENER RETO")
         self.btn_check.grid_remove()
         self.container_running = False
@@ -577,9 +664,10 @@ class SecureTheBoxApp(ctk.CTk):
             padx=20,
             fill="both",
             expand=True,
-            before=self.textbox_log
+            before=self.frame_log
         )
 
+        self.frame_log.pack_configure(expand=False, fill="x")
         self.textbox_log.pack_configure(expand=False, fill="x")
         self.reto_seleccionado_id.set(-1)
 
@@ -591,7 +679,6 @@ class SecureTheBoxApp(ctk.CTk):
 
     def generate_flag(self, machine_name):
         timestamp = int(time.time())
-        # Clave secreta compartida con el servidor
         secret_key = b"c603f4cf6c4f5598a9c3593044e5aa513604d040237814fcf79d65214f6f7eca"
         # Mensaje a firmar: maquina_slug-timestamp
         msg = f"{machine_name}-{timestamp}".encode('utf-8')

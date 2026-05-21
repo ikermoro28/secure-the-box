@@ -17,20 +17,26 @@ echo "$USER_NAME" > /tmp/terminal_user.txt
 # =====================================================================
 # 2. TRUCO DE INMERSIÓN: SIMULAR POWERSHELL EN BASH
 # =====================================================================
-cat << EOF >> "/home/$USER_NAME/.bashrc"
+# Usamos heredoc con comillas ('ENDOFBASHRC') para que los backslashes
+# sean literales, y sustituimos __USERNAME__ con sed después.
+cat << 'ENDOFBASHRC' >> "/home/$USER_NAME/.bashrc"
 
 update_prompt() {
-    local current_dir=\$(pwd)
-    if [[ "\$current_dir" == /home/$USER_NAME* ]]; then
-        local fake_path="C:\Users\\$USER_NAME\${current_dir#/home/$USER_NAME}"
-    elif [[ "\$current_dir" == / ]]; then
-        local fake_path="C:\\\\"
+    local current_dir=$(pwd)
+    local fake_path
+    if [[ "$current_dir" == /home/__USERNAME__* ]]; then
+        fake_path="C:\Users\\__USERNAME__${current_dir#/home/__USERNAME__}"
+    elif [[ "$current_dir" == / ]]; then
+        fake_path="C:\\"
     else
-        local fake_path="C:\${current_dir}"
+        fake_path="C:${current_dir}"
     fi
     # Reemplazar barras normales por barras invertidas
-    fake_path=\$(echo "\$fake_path" | sed 's|/|\\\\|g')
-    export PS1="\[\e[36m\]PS \${fake_path}>\[\e[0m\] "
+    fake_path=$(echo "$fake_path" | sed 's|/|\\|g')
+    # Doblar backslashes para que PS1 los renderice como \ simples
+    # (PS1 interpreta \a, \n, \u, etc. — sin doblar, \admin pierde la 'a')
+    fake_path=$(echo "$fake_path" | sed 's/\\/\\\\/g')
+    export PS1="\[\e[36m\]PS ${fake_path}> \[\e[0m\]"
 }
 export PROMPT_COMMAND=update_prompt
 
@@ -38,7 +44,10 @@ export PROMPT_COMMAND=update_prompt
 alias dir="ls -la"
 alias cls="clear"
 alias type="cat"
-EOF
+ENDOFBASHRC
+
+# Sustituir el placeholder por el nombre de usuario real
+sed -i "s/__USERNAME__/$USER_NAME/g" "/home/$USER_NAME/.bashrc"
 
 # =====================================================================
 # 3. CREACIÓN DE EVIDENCIAS (Estructura Windows - Event Logs)
