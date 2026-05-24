@@ -66,7 +66,7 @@ El script realiza las siguientes acciones:
 - Configura los permisos de Docker para el usuario actual (`usermod`, `setfacl`).
 - Crea un lanzador de escritorio (`.desktop`) para entornos GNOME/KDE.
 
-También lo puedes descargar desde nuestra página web https://securethebox.cat, donde podrás acceder al ranking de usuarios.
+También lo puedes descargar desde nuestra página web https://securethebox.cat, donde podrás crearte una cuenta para acceder al ranking de usuarios y ver tu progreso.
 
 ---
 
