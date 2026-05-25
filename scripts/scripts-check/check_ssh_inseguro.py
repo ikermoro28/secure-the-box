@@ -58,7 +58,7 @@ except Exception:
     # Si pgrep falla o no hay permisos para leer /proc, lo marcamos como vulnerable
     vulnerabilidades_encontradas += 1
 
-if vulnerabilidades_encontradas > 99:
+if vulnerabilidades_encontradas > 0:
     sys.exit(1) # Indica a app.py que ha fallado
 else:
     sys.exit(0) # Indica a app.py que es seguro
