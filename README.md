@@ -66,6 +66,8 @@ El script realiza las siguientes acciones:
 - Configura los permisos de Docker para el usuario actual (`usermod`, `setfacl`).
 - Crea un lanzador de escritorio (`.desktop`) para entornos GNOME/KDE.
 
+También lo puedes descargar desde nuestra página web https://securethebox.cat, donde podrás crearte una cuenta para acceder al ranking de usuarios y ver tu progreso.
+
 ---
 
 ## Ejecución
@@ -100,10 +102,10 @@ secure-the-box/
 ├── dockerfiles/                # Imágenes Docker base
 │   ├── Dockerfile.debian       # Debian 13 Trixie
 │   ├── Dockerfile.ubuntu       # Ubuntu 24.04
-│   ├── Dockerfile.android      # Simulación Android
-│   ├── Dockerfile.cisco        # Simulación router Cisco
-│   ├── Dockerfile.openldap     # Servidor OpenLDAP
-│   └── Dockerfile.windows      # Simulación Windows
+│   ├── Dockerfile.android      # Simulación Android (Ubuntu 24.04)
+│   ├── Dockerfile.cisco        # Simulación router Cisco (Ubuntu 24.04)
+│   ├── Dockerfile.openldap     # Servidor OpenLDAP (Ubuntu 24.04)
+│   └── Dockerfile.windows      # Simulación Windows (Ubuntu 24.04)
 │
 ├── scripts/
 │   ├── flag_utils.py           # Generación y registro de flags HMAC
