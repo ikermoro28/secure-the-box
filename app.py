@@ -1,6 +1,7 @@
 import customtkinter as ctk
 import tkinter as tk
 import os
+import sys
 import subprocess
 import threading
 import sqlite3
@@ -187,6 +188,8 @@ class SecureTheBoxApp(ctk.CTk):
         self.nombre_contenedor = "maquina_reto"
         self.ruta_check_actual = None
         self.usuario_terminal_actual = "root"
+        self._terminal_proc = None
+        self._terminal_win_title = None
 
         self.setup_ui()
 
@@ -439,23 +442,45 @@ class SecureTheBoxApp(ctk.CTk):
         else:
             home_dir = f"/home/{self.usuario_terminal_actual}"
 
-        clean_env = {
-            'DISPLAY': os.environ.get('DISPLAY', ':0'),
-            'HOME': os.environ.get('HOME', '/root'),
-            'PATH': '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin',
-            'LANG': os.environ.get('LANG', 'en_US.UTF-8'),
-            'USER': os.environ.get('USER', 'root'),
-        }
-        for var in ('XAUTHORITY', 'DBUS_SESSION_BUS_ADDRESS', 'XDG_RUNTIME_DIR', 'TERM'):
-            if var in os.environ:
-                clean_env[var] = os.environ[var]
+        docker_cmd = (
+            f"docker exec -it -u {self.usuario_terminal_actual} "
+            f"-w {home_dir} {self.nombre_contenedor} /bin/bash"
+        )
 
-        subprocess.Popen([
-            "gnome-terminal", "--", "docker", "exec", "-it",
-            "-u", self.usuario_terminal_actual,
-            "-w", home_dir,
-            self.nombre_contenedor, "/bin/bash"
-        ], env=clean_env)
+        if sys.platform == "win32":
+            # cmd /c cierra la ventana al terminar; & exit 0 fuerza código 0
+            # para que Windows Terminal cierre el tab automáticamente
+            cmd_str = f"{docker_cmd} & exit 0"
+            title = f"STB-{self.nombre_contenedor}"
+            self._terminal_win_title = title
+            try:
+                self._terminal_proc = subprocess.Popen([
+                    "wt", "--", "cmd", "/c", cmd_str
+                ])
+            except FileNotFoundError:
+                self._terminal_proc = None
+                subprocess.Popen(
+                    f'start "{title}" cmd /c "{cmd_str}"',
+                    shell=True
+                )
+        else:
+            clean_env = {
+                'DISPLAY': os.environ.get('DISPLAY', ':0'),
+                'HOME': os.environ.get('HOME', '/root'),
+                'PATH': '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin',
+                'LANG': os.environ.get('LANG', 'en_US.UTF-8'),
+                'USER': os.environ.get('USER', 'root'),
+            }
+            for var in ('XAUTHORITY', 'DBUS_SESSION_BUS_ADDRESS', 'XDG_RUNTIME_DIR', 'TERM'):
+                if var in os.environ:
+                    clean_env[var] = os.environ[var]
+            subprocess.Popen([
+                "gnome-terminal", "--", "docker", "exec", "-it",
+                "-u", self.usuario_terminal_actual,
+                "-w", home_dir,
+                self.nombre_contenedor, "/bin/bash"
+            ], env=clean_env)
+
         self.log("Terminal abierta.")
 
     def launch_challenge(self):
@@ -490,7 +515,13 @@ class SecureTheBoxApp(ctk.CTk):
             comando_docker = ["docker", "run", "-d", "-it", "--name", self.nombre_contenedor, "--hostname", hostname_reto, "--dns", "8.8.8.8"]
 
             if nombre_s == "Web Securing" or nombre_s == "Web Securing 2":
-                subprocess.run(["fuser", "-k", "6067/tcp"], capture_output=True)
+                if sys.platform == "win32":
+                    subprocess.run(
+                        'for /f "tokens=5" %a in (\'netstat -aon ^| findstr ":6067 "\') do taskkill /F /PID %a',
+                        shell=True, capture_output=True
+                    )
+                else:
+                    subprocess.run(["fuser", "-k", "6067/tcp"], capture_output=True)
                 comando_docker.extend(["-p", "6067:80"])
               
             comando_docker.extend(["secure-the-box", "/bin/bash"])
@@ -500,7 +531,7 @@ class SecureTheBoxApp(ctk.CTk):
             
             subprocess.run([
                 "docker", "exec", self.nombre_contenedor, "/bin/bash", "-c",
-                f"echo 'Acquire::ForceIPv4 \"true\";' > /etc/apt/apt.conf.d/99force-ipv4 && export DEBIAN_FRONTEND=noninteractive; bash /tmp/setup.sh {usuario_objetivo}"
+                f"echo 'Acquire::ForceIPv4 \"true\";' > /etc/apt/apt.conf.d/99force-ipv4 && export DEBIAN_FRONTEND=noninteractive; sed -i 's/\\r//' /tmp/setup.sh; bash /tmp/setup.sh {usuario_objetivo}"
             ], capture_output=True)
 
             res = subprocess.run(["docker", "exec", self.nombre_contenedor, "cat", "/tmp/terminal_user.txt"], capture_output=True, text=True)
@@ -609,12 +640,25 @@ class SecureTheBoxApp(ctk.CTk):
         finally:
             self.btn_check.configure(state="normal", text="✅ COMPROBAR SEGURIDAD")
 
+    def _cerrar_terminal_windows(self):
+        if self._terminal_proc and self._terminal_proc.poll() is None:
+            self._terminal_proc.terminate()
+        self._terminal_proc = None
+        if self._terminal_win_title:
+            subprocess.run(
+                ['taskkill', '/FI', f'WINDOWTITLE eq {self._terminal_win_title}', '/T', '/F'],
+                capture_output=True
+            )
+            self._terminal_win_title = None
+
     def stop_challenge(self):
         self.log("")
         self.log("DETENIENDO RETO Y LIMPIANDO ENTORNO...")
         self.btn_stop.configure(state="disabled", text="⏹ DETENIENDO...")
-        
+
         try:
+            if sys.platform == "win32":
+                self._cerrar_terminal_windows()
             subprocess.run(["docker", "rm", "-f", self.nombre_contenedor], capture_output=True)
             self.container_running = False
             self.log("Entorno limpio. Puedes seleccionar otro reto.")
